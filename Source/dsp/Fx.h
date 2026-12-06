@@ -11,7 +11,7 @@ struct FxParams {
     float revSize = 0.6f, revDamp = 0.5f, revMix = 0.25f;
     float crushBits = 0, crushRate = 0;
     float filter = 0;         // -1 low-pass ... 0 open ... +1 high-pass (DJ filter macro)
-    float drive = 0.15f, master = 0.8f;
+    float drive = 0.0f, master = 0.8f;    // (DRIVE was 0.15 by default: it bent the whole mix at the factory settings)
 };
 
 struct TapeEcho {
@@ -42,11 +42,22 @@ struct TapeEcho {
         hpL.set(p.heads > 0 ? 140.0f : 40.0f, sr); hpR.set(p.heads > 0 ? 140.0f : 40.0f, sr);
         fbl = hpL.hp(lpL.lp(fbl)); fbr = hpR.hp(lpR.lp(fbr));
         float fb = clampf(p.echoFb, 0.0f, 0.95f);
-        float sat = p.heads > 0 ? 1.0f + p.echoWow * 2.0f : 1.0f;
-        bufL[w] = softclip((inL + fbr * fb) * sat) / sat;   // ping-pong-ish cross feed
-        bufR[w] = softclip((inR + fbl * fb) * sat) / sat;
+        // Dec 2026: the tape's saturation used to bend everything written to the echo, even at the factory settings (a
+        // waveshaper on the whole echo bus). The write is now exactly linear under -4.4 dBFS and only bends above it
+        // (so pushed repeats still saturate and never run away), and the tape's colour blends in with TAPE WOW from 30 %
+        // (full at 70 %, where it is the old curve).
+        const float sat = p.heads > 0 ? 1.0f + p.echoWow * 2.0f : 1.0f;
+        const float colour = p.heads > 0 ? clampf((p.echoWow - 0.3f) * 2.5f, 0.0f, 1.0f) : 0.0f;
+        bufL[w] = tape(inL + fbr * fb, sat, colour);   // ping-pong-ish cross feed
+        bufR[w] = tape(inR + fbl * fb, sat, colour);
         w = (w + 1) & (n - 1);
         outL = yl; outR = yr;
+    }
+    // linear up to the knee (0.6), then a smooth bend to a ±1 ceiling; plus the tape's colour (the old curve), blended
+    static float tape(float x, float sat, float colour) {
+        const float a = std::fabs(x), k = 0.6f;
+        const float clean = a <= k ? x : std::copysign(k + (1.0f - k) * softclip((a - k) / (1.0f - k)), x);
+        return colour > 0.0f ? clean + (softclip(x * sat) / sat - clean) * colour : clean;
     }
 };
 
@@ -97,8 +108,13 @@ struct Stutter {
 };
 
 struct Master {
-    Svf fl, fr; OnePole dcl, dcr; float sr = 48000; float holdL = 0, holdR = 0; int hc = 0; float gr = 1;
-    void prepare(float s) { sr = s; dcl.set(15.0f, s); dcr.set(15.0f, s); }
+    Svf fl, fr; OnePole dcl, dcr; float sr = 48000; float holdL = 0, holdR = 0; int hc = 0;
+    void prepare(float s) {
+        sr = s; dcl.set(15.0f, s); dcr.set(15.0f, s);
+        fl = Svf(); fr = Svf(); dcl.z = dcr.z = 0; holdL = holdR = 0; hc = 0;
+        for (int i = 0; i < LA_N; ++i) laL[i] = laR[i] = 0;
+        laW = laHold = 0; laPk = laStep = 0; limG = 1; lvEnv = 0; lvG = 1;
+    }
     void process(float& l, float& r, const FxParams& p) {
         if (std::fabs(p.filter) > 0.02f) {
             if (p.filter < 0) { float c = 20000.0f * std::pow(2.0f, p.filter * 9.0f); fl.set(c, 0.9f + std::fabs(p.filter), sr); fr.set(c, 0.9f + std::fabs(p.filter), sr); l = fl.lp(l); r = fr.lp(r); }
@@ -106,14 +122,49 @@ struct Master {
         }
         if (p.crushRate > 0.01f) { int hold = 1 + (int)(p.crushRate * p.crushRate * 30.0f); if (++hc >= hold) { hc = 0; holdL = l; holdR = r; } l = holdL; r = holdR; }
         if (p.crushBits > 0.01f) { float q = std::pow(2.0f, 14.0f - p.crushBits * 11.0f); l = std::round(l * q) / q; r = std::round(r * q) / q; }
-        float dr = 1.0f + p.drive * 4.0f;
-        l = softclip(l * dr) / std::sqrt(dr); r = softclip(r * dr) / std::sqrt(dr);
+        // Dec 2026: DRIVE is exactly linear at 0 (the new default) and its colour is blended in as it goes up (at most 60 %
+        // of it). The old curve, softclip(x * dr) / sqrt(dr) at the old default 0.15, was a waveshaper on the whole mix:
+        // 11-29 % distortion with the factory presets, up to 35 % with the levels up.
+        // The output stage is 1.2x (the old curve's small-signal gain at 0.15 was 1.26x), so the factory loudness stays put.
+        const float drv = clampf(p.drive, 0.0f, 1.0f);
+        if (drv > 0.001f) {
+            const float dr = 1.0f + drv * 4.0f, sg = std::sqrt(dr), g = std::max(kOut, sg), wet = std::min(0.6f, drv * 1.2f);
+            const float hl = softclip(l * dr) / sg * (g / sg), hr = softclip(r * dr) / sg * (g / sg);   // the drive's colour (the old curve)
+            l = l * g + (hl - l * g) * wet; r = r * g + (hr - r * g) * wet;                         // (the dry part at the same small-signal gain)
+        } else { l *= kOut; r *= kOut; }
         l = dcl.hp(l); r = dcr.hp(r);
-        // gentle peak limiter at about -1 dBFS: honest gain staging, no loudness trick
-        float pk = std::max(std::fabs(l), std::fabs(r)) * p.master;
-        float want = pk > 0.89f ? 0.89f / pk : 1.0f;
-        gr = want < gr ? want : gr + (1.0f - gr) * 0.0005f;
-        l *= p.master * gr; r *= p.master * gr;
+        // the output is linear: the leveler, then a look-ahead limiter, turn the peaks down instead of bending them
+        l *= p.master; r *= p.master;
+        leveler(l, r); limiter(l, r);
+    }
+    static constexpr float kOut = 1.2f;
+    // the leveler: when the mix runs hot it turns it down smoothly, a few dB over ~half a second, so the limiter only has
+    // the odd peak to catch. Under -4 dBFS it does nothing.
+    float lvEnv = 0, lvG = 1;
+    void leveler(float& L, float& R) {
+        const float pk = std::max(std::fabs(L), std::fabs(R));
+        lvEnv += (pk - lvEnv) * (pk > lvEnv ? 1.0f / (0.004f * sr) : 1.0f / (0.35f * sr));   // peak follower: quick up, slow down
+        const float th = 0.63f;                                                                 // -4 dBFS
+        const float want = lvEnv > th ? std::pow(th / lvEnv, 0.75f) : 1.0f;                     // 4:1 above it
+        lvG += (want - lvG) * (want < lvG ? 1.0f / (0.02f * sr) : 1.0f / (0.6f * sr));          // 20 ms down, 600 ms back up
+        L *= lvG; R *= lvG;
+    }
+    // the safety limiter: -1 dBFS ceiling with 1.5 ms look-ahead. The signal is always delayed 1.5 ms (the plug-in reports it
+    // to the host) and the gain ramps down in a straight line to reach the peak's level exactly when the peak arrives, then
+    // glides back up over 120 ms. (The old one computed its gain from the current sample: it dropped within one sample on
+    // every peak, which clips the waveform.)
+    static constexpr int LA_N = 1024; float laL[LA_N] = {}, laR[LA_N] = {}, laPk = 0, laStep = 0, limG = 1; int laW = 0, laHold = 0;
+    static int lookahead(float rate) { int d = (int)(0.0015f * rate); return d < 8 ? 8 : d > LA_N - 1 ? LA_N - 1 : d; }
+    void limiter(float& L, float& R) {
+        const float ceil = 0.891f, pk = std::max(std::fabs(L), std::fabs(R));
+        const int D = lookahead(sr);
+        laL[laW] = L; laR[laW] = R; const int rd = (laW - D + LA_N) % LA_N; laW = (laW + 1) % LA_N;
+        L = laL[rd]; R = laR[rd];
+        if (pk > laPk) { laPk = pk; laHold = D; const float w = laPk > ceil ? ceil / laPk : 1.0f; if (w < limG) laStep = (w - limG) / (float)D; }
+        else if (laHold > 0) --laHold; else laPk += (pk - laPk) * (1.0f / (0.12f * sr));
+        const float want = laPk > ceil ? ceil / laPk : 1.0f;
+        if (limG > want) limG = std::max(want, limG + laStep); else limG += (want - limG) * (1.0f / (0.12f * sr));
+        L = clampf(L * limG, -ceil, ceil); R = clampf(R * limG, -ceil, ceil);   // (the clamp is only a guard: the ramp gets there first)
     }
 };
 

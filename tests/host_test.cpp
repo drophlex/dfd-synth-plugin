@@ -20,6 +20,7 @@ int main(int argc, char** argv) {
     const double sr = 48000; const int bs = 512;
     proc.setPlayConfigDetails(0, 2, sr, bs); proc.prepareToPlay(sr, bs); proc.engine.internalPlay = true;   // its own PLAY (the DAW's play alone does not start it)
     juce::AudioBuffer<float> buf(2, bs); juce::MidiBuffer midi;
+    check("reports the master limiter's look-ahead as latency (" + juce::String(proc.getLatencySamples()) + " samples)", proc.getLatencySamples() == dfd::Master::lookahead((float)sr));
     auto run = [&](double seconds, float& peak, double& rms) {
         peak = 0; double acc = 0; long n = 0;
         for (int b = 0; b < (int)(seconds * sr / bs); ++b) {
@@ -55,6 +56,15 @@ int main(int argc, char** argv) {
     proc.engine.post({dfd::C_SUMMON, 777}); { float pk; double r; run(0.2, pk, r); }
     proc.setStateInformation(st.getData(), (int)st.getSize());
     check("state round trip restores the pattern", proc.engine.pat.t[1].s[0].notes[0] == before && proc.engine.pat.t[0].len == beforeLen);
+    // a set saved before v3 with the old DRIVE default (0.15) loads with the new 0; a DRIVE someone turned keeps its value
+    for (float drv : {0.15f, 0.4f}) {
+        proc.setParam("drive", drv); juce::MessageManager::getInstance()->runDispatchLoopUntil(20);
+        auto x = proc.apvts.copyState().createXml(); x->setAttribute("version", 2); juce::MemoryBlock old; juce::AudioProcessor::copyXmlToBinary(*x, old);
+        proc.setStateInformation(old.getData(), (int)old.getSize());
+        const float want = drv == 0.15f ? 0.0f : drv;
+        check("an old set with DRIVE " + juce::String(drv, 2) + " loads with " + juce::String(proc.getParam("drive"), 2), std::abs(proc.getParam("drive") - want) < 1e-3f);
+    }
+    proc.setStateInformation(st.getData(), (int)st.getSize());
 
     { proc.engine.internalPlay = false; float pk; double r; run(4.0, pk, r); run(0.5, pk, r); check("the DAW's play alone does not start it (like XO)", pk < 0.02f); proc.engine.internalPlay = true; }
     // MIDI export (after a moment of playing, so the restored state is in the engine)

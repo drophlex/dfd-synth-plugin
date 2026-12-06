@@ -23,7 +23,7 @@ static const char* const kStutNames[4] = {"1/4", "1/8", "1/16", "1/32"};
 static const ParamDef kParams[] = {
     // ---- bank 1: PERFORM (the hands-on page)
     {"filter", "DJ Filter", PK_FLOAT, -1, 1, 0, nullptr, 0, F(p.fx.filter = v)},
-    {"drive", "Drive", PK_FLOAT, 0, 1, 0.15f, nullptr, 0, F(p.fx.drive = v)},
+    {"drive", "Drive", PK_FLOAT, 0, 1, 0.0f, nullptr, 0, F(p.fx.drive = v)},
     {"echoMix", "Echo", PK_FLOAT, 0, 1, 0.35f, nullptr, 0, F(p.fx.echoMix = v)},
     {"revMix", "Reverb", PK_FLOAT, 0, 1, 0.25f, nullptr, 0, F(p.fx.revMix = v)},
     {"acidCut", "Acid Cutoff", PK_FLOAT, 0, 1, 0.35f, nullptr, 0, F(p.acid.cutoff = v)},
