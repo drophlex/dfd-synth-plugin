@@ -45,6 +45,7 @@ bool DfdProcessor::isBusesLayoutSupported(const BusesLayout& layouts) const {
 void DfdProcessor::prepareToPlay(double sampleRate, int) {
     for (int i = 0; i < NPARAMS; ++i) kParams[i].apply(engine.p, raw[(size_t)i]->load());
     engine.prepare((float)sampleRate);
+    setLatencySamples(dfd::Master::lookahead((float)sampleRate));   // the master limiter's 1.5 ms look-ahead
 }
 
 void DfdProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi) {
@@ -133,13 +134,15 @@ void DfdProcessor::getStateInformation(juce::MemoryBlock& dest) {
     juce::String used; for (bool b : engine.sceneUsed) used << (b ? "1" : "0");
     xml->setAttribute("scenesUsed", used);
     xml->setAttribute("preset", currentPreset);
-    xml->setAttribute("version", 2);
+    xml->setAttribute("version", 3);
     copyXmlToBinary(*xml, dest);
 }
 void DfdProcessor::setStateInformation(const void* data, int size) {
     std::unique_ptr<juce::XmlElement> xml(getXmlFromBinary(data, size));
     if (!xml || !xml->hasTagName(apvts.state.getType())) return;
     apvts.replaceState(juce::ValueTree::fromXml(*xml));
+    // sets saved before v3 carry the old DRIVE default (0.15), which bent the whole mix; untouched, it becomes the new 0
+    if (xml->getIntAttribute("version", 0) < 3 && std::abs(getParam("drive") - 0.15f) < 1e-4f) setParam("drive", 0.0f);
     juce::MemoryBlock pat, sc;
     if (pat.fromBase64Encoding(xml->getStringAttribute("pattern")) && pat.getSize() == sizeof(engine.pat)) { std::memcpy(&engine.pat, pat.getData(), sizeof(engine.pat)); engine.seedCounter += 7; }
     if (sc.fromBase64Encoding(xml->getStringAttribute("scenes")) && sc.getSize() == sizeof(engine.scenes)) std::memcpy(&engine.scenes, sc.getData(), sizeof(engine.scenes));
@@ -196,11 +199,11 @@ juce::File DfdProcessor::writeWavFile() {
     R->p = engine.p; R->pat = engine.pat;   // the whole pattern (the pads' live mutes are a performance, not part of the clip)
     int steps = 1; for (int t = 0; t < NTRACKS; ++t) steps = juce::jmax(steps, engine.pat.t[t].len);
     const double bpm = juce::jmax(40.0f, lastBpm > 1 ? (float)lastBpm : engine.pat.bpm);
-    const int len = (int)std::round(rate * 60.0 / bpm / 4.0 * steps);
+    const int len = (int)std::round(rate * 60.0 / bpm / 4.0 * steps), lat = dfd::Master::lookahead(rate);   // (the limiter's look-ahead)
     R->internalPlay = true;
     juce::AudioBuffer<float> out(2, len); std::vector<float> l(512), r(512); int n = 0;
-    while (n < 2 * len) { const int k = juce::jmin(512, 2 * len - n); R->process(l.data(), r.data(), k, false, 0, bpm);
-        for (int i = 0; i < k; ++i) { const int j = n + i - len; if (j >= 0) { out.setSample(0, j, l[(size_t)i]); out.setSample(1, j, r[(size_t)i]); } } n += k; }
+    while (n < 2 * len + lat) { const int k = juce::jmin(512, 2 * len + lat - n); R->process(l.data(), r.data(), k, false, 0, bpm);
+        for (int i = 0; i < k; ++i) { const int j = n + i - len - lat; if (j >= 0) { out.setSample(0, j, l[(size_t)i]); out.setSample(1, j, r[(size_t)i]); } } n += k; }
     auto f = tempDir().getChildFile(baseName() + ".wav"); f.deleteFile();
     juce::WavAudioFormat wav;
     if (auto os = std::unique_ptr<juce::OutputStream>(f.createOutputStream()))
