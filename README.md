@@ -8,7 +8,7 @@ Acid · breaks · warped funk · IDM — always in key, made to play live</p>
 <p align="center">
 <a href="https://drophlex.github.io/dark-funk-durcal-synt-fm1/plugin.html"><img src="https://img.shields.io/badge/DOWNLOAD-MAC%20%C2%B7%20WINDOWS-ff4a1c?style=for-the-badge" alt="Download"></a>
 <a href="https://github.com/drophlex/dfd-synth-plugin/releases/latest"><img src="https://img.shields.io/badge/RELEASES-v2-2fb8ff?style=for-the-badge" alt="Releases"></a>
-<a href="https://www.paypal.com/donate/?business=drophlex%40gmail.com&currency_code=MXN"><img src="https://img.shields.io/badge/%E2%99%A5-buy%20me%20a%20coffee%20(PayPal)-555?style=flat-square" alt="Donate"></a>
+<a href="https://www.paypal.com/cgi-bin/webscr?cmd=_xclick&business=drophlex%40gmail.com&item_name=Support%20Dark%20Funk%20Durcal&currency_code=MXN&no_shipping=1"><img src="https://img.shields.io/badge/%E2%99%A5-buy%20me%20a%20coffee%20(PayPal)-555?style=flat-square" alt="Donate"></a>
 </p>
 
 ## Install

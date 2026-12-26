@@ -290,7 +290,7 @@ private:
 };
 
 // ================================================================ help: a quick guide, the links and (small) the donation
-static constexpr const char* kDonateUrl = "https://www.paypal.com/donate/?business=drophlex%40gmail.com&currency_code=MXN";
+static constexpr const char* kDonateUrl = "https://www.paypal.com/cgi-bin/webscr?cmd=_xclick&business=drophlex%40gmail.com&item_name=Support%20Dark%20Funk%20Durcal&currency_code=MXN&no_shipping=1";
 static constexpr const char* kSiteUrl = "https://drophlex.github.io/dark-funk-durcal-synt-fm1/plugin.html";
 static constexpr const char* kSourceUrl = "https://github.com/drophlex/dfd-synth-plugin";
 class HelpPanel : public juce::Component {
